@@ -1,0 +1,723 @@
+
+// ==UserScript==
+// @name         Steezy Menu
+// @namespace    steezy.menu
+// @version      3.5
+// @description  Steezy Menu with HUD, speed preferences, settings backup and Money Changer
+// @match        https://www.steezystunter.com/*
+// @match        https://steezystunter.com/*
+// @run-at       document-idle
+// @grant        none
+// ==/UserScript==
+
+(() => {
+    'use strict';
+
+    if (window.__steezyMenuLoaded) return;
+    window.__steezyMenuLoaded = true;
+
+    const KEYS = {
+        speed: 'smTopSpeedMps',
+        color: 'smTextColor',
+        hide: 'smHideScore',
+        position: 'smMenuPosition',
+        tab: 'smMenuTab',
+        theme: 'smMenuTheme'
+    };
+
+    const CASH_BACKUP_KEY = 'smCashChangerUndo_v1';
+
+    const read = (key, fallback) => {
+        try {
+            const value = localStorage.getItem(key);
+            return value === null ? fallback : value;
+        } catch {
+            return fallback;
+        }
+    };
+
+    const write = (key, value) => {
+        try {
+            localStorage.setItem(key, String(value));
+        } catch {}
+    };
+
+    const style = document.createElement('style');
+    style.textContent = `
+      #steezy-panel {
+        position:fixed; right:22px; bottom:75px; width:270px; max-height:78vh;
+        display:none; overflow:hidden; background:#11131b; color:white;
+        border:1px solid #34394d; border-radius:11px;
+        font:13px Arial,sans-serif; z-index:2147483646;
+        box-shadow:0 8px 25px #0009;
+      }
+      #steezy-panel * { box-sizing:border-box; }
+      #steezy-panel .sm-head {
+        display:flex; align-items:center; gap:8px; padding:11px;
+        background:#191d29; border-bottom:1px solid #34394d;
+        cursor:move; user-select:none; font-weight:bold;
+      }
+      #steezy-panel .sm-head strong { flex:1; font-size:15px; }
+      #steezy-panel .sm-close {
+        width:25px!important; padding:3px!important; margin:0!important;
+        font-size:17px; line-height:16px;
+      }
+      #steezy-panel .sm-tabs {
+        display:flex; gap:3px; padding:7px 7px 0; background:#151824;
+      }
+      #steezy-panel .sm-tab {
+        flex:1; min-width:0; width:auto; margin:0; padding:7px 2px;
+        border-radius:6px 6px 0 0; font-size:10px;
+      }
+      #steezy-panel .sm-tab.active {
+        background:#414967; border-color:#68749b;
+      }
+      #steezy-panel .sm-content {
+        padding:12px; overflow:auto; max-height:calc(78vh - 86px);
+      }
+      #steezy-panel .sm-page { display:none; }
+      #steezy-panel .sm-page.active { display:block; }
+      #steezy-panel button,#steezy-panel input {
+        box-sizing:border-box; width:100%; margin-top:7px; padding:8px;
+        border-radius:6px; border:1px solid #41475b;
+        background:#242837; color:white;
+      }
+      #steezy-panel input[type="color"] { height:35px; padding:3px; }
+      #steezy-panel button { cursor:pointer; }
+      #steezy-panel button:hover { background:#343b50; }
+      #steezy-panel .section {
+        margin-top:12px; padding-top:9px;
+        border-top:1px solid #34394d; font-weight:bold;
+      }
+      #steezy-panel .section:first-child { margin-top:0; }
+      #steezy-panel .hint {
+        color:#bbb; font-size:10px; line-height:1.45; margin-top:7px;
+      }
+      #steezy-panel .status {
+        min-height:28px; margin-top:9px; padding:7px;
+        border-radius:6px; background:#191d29; color:#cbd2e5;
+        font-size:10px; line-height:1.4;
+      }
+      #steezy-panel .sm-row { display:flex; gap:6px; }
+      #steezy-panel .sm-row button { flex:1; }
+      #steezy-toggle {
+        position:fixed; right:22px; bottom:20px; width:45px; height:45px;
+        border-radius:50%; border:1px solid #454b60; background:#171a25;
+        color:white; font-size:21px; cursor:pointer; z-index:2147483647;
+        box-shadow:0 4px 15px #0008;
+      }
+      #steezy-toasts {
+        position:fixed; left:50%; bottom:20px; transform:translateX(-50%);
+        z-index:2147483647; pointer-events:none; display:flex;
+        flex-direction:column; align-items:center; gap:5px;
+      }
+      #steezy-toasts div {
+        background:#171a25; color:#fff; border:1px solid #454b60;
+        border-radius:20px; padding:7px 12px; font:11px Arial,sans-serif;
+      }
+      #steezy-panel[data-theme="gold"] { border-color:#8a713a; }
+      #steezy-panel[data-theme="gold"] .sm-head { background:#282316; }
+      #steezy-panel[data-theme="gold"] .sm-tab.active {
+        background:#655329; border-color:#a88a45;
+      }
+    `;
+    document.head.appendChild(style);
+
+    const toggle = document.createElement('button');
+    toggle.id = 'steezy-toggle';
+    toggle.type = 'button';
+    toggle.textContent = '⚡';
+    toggle.setAttribute('aria-label', 'Open Steezy Menu');
+
+    const panel = document.createElement('div');
+    panel.id = 'steezy-panel';
+    panel.innerHTML = `
+      <div class="sm-head" id="sm-drag">
+        <strong>⚡ Steezy Menu</strong>
+        <button class="sm-close" id="sm-close" type="button" aria-label="Close">×</button>
+      </div>
+
+      <div class="sm-tabs">
+        <button class="sm-tab" data-tab="appearance">HUD</button>
+        <button class="sm-tab" data-tab="speed">Speed</button>
+        <button class="sm-tab" data-tab="money">Money</button>
+        <button class="sm-tab" data-tab="settings">Settings</button>
+        <button class="sm-tab" data-tab="info">Info</button>
+      </div>
+
+      <div class="sm-content">
+
+        <section class="sm-page" data-page="appearance">
+          <div class="section">Appearance</div>
+          <label for="sm-color">HUD text color</label>
+          <input id="sm-color" type="color" value="#ffffff">
+          <button id="sm-hide" type="button">Hide Score: OFF</button>
+          <div class="hint">
+            Changes the visible HUD text and score display.
+            Your choices are saved in this browser.
+          </div>
+          <div class="status" id="sm-appearance-status" aria-live="polite"></div>
+        </section>
+
+        <section class="sm-page" data-page="speed">
+          <div class="section">Top speed preference</div>
+          <label for="sm-speed">Preferred speed (mph or km/h)</label>
+          <input id="sm-speed" type="number" min="1" step="any" placeholder="Enter speed">
+          <div class="sm-row">
+            <button id="sm-apply-speed" type="button">Save preference</button>
+            <button id="sm-reset-speed" type="button">Clear</button>
+          </div>
+          <div class="status" id="sm-speed-status">
+            This stores a preference only; it does not alter the game's bike physics.
+          </div>
+        </section>
+
+        <section class="sm-page" data-page="money">
+          <div class="section">Money Changer</div>
+          <div class="hint">
+            Current cash is read from the visible game HUD.
+          </div>
+          <label for="sm-cash">New cash amount</label>
+          <input id="sm-cash" type="number" min="0" step="1" placeholder="Enter cash amount">
+          <button id="sm-set-cash" type="button">Set Cash</button>
+          <button id="sm-undo-cash" type="button">Undo Last Change</button>
+          <div class="status" id="sm-cash-status" aria-live="polite">
+            Enter an amount and press Set Cash.
+          </div>
+          <div class="hint">
+            The changer looks for saved JSON fields named cash or money
+            that match the cash currently displayed in the HUD.
+            It may not work if the game's save format is different.
+          </div>
+        </section>
+
+        <section class="sm-page" data-page="settings">
+          <div class="section">Menu settings</div>
+          <button id="sm-theme" type="button">Switch menu theme</button>
+          <button id="sm-reset-position" type="button">Reset menu position</button>
+          <div class="section">Settings backup</div>
+          <div class="sm-row">
+            <button id="sm-export" type="button">Export settings</button>
+            <button id="sm-import" type="button">Import settings</button>
+          </div>
+          <div class="hint">
+            Backup includes this menu's color, score visibility, speed preference,
+            theme and position. It does not include the game's save file.
+          </div>
+          <div class="status" id="sm-settings-status" aria-live="polite"></div>
+        </section>
+
+        <section class="sm-page" data-page="info">
+          <div class="section">About</div>
+          <div class="hint">
+            Steezy Menu v3.5<br><br>
+            Includes the original HUD, Speed, Settings, draggable window,
+            saved menu position, theme toggle and settings backup.
+            The Money tab includes a cash editor and an undo backup.
+          </div>
+          <div class="status">
+            Shortcut: press Alt + S to open or close the menu.
+          </div>
+        </section>
+
+      </div>
+    `;
+
+    const toasts = document.createElement('div');
+    toasts.id = 'steezy-toasts';
+    document.body.append(toggle, panel, toasts);
+
+    const $ = selector => panel.querySelector(selector);
+
+    const unit = () => document.querySelector('#speedunit')
+        ?.textContent?.trim().toLowerCase().includes('km') ? 'km/h' : 'mph';
+
+    function toast(message) {
+        const item = document.createElement('div');
+        item.textContent = message;
+        toasts.appendChild(item);
+        setTimeout(() => item.remove(), 2200);
+    }
+
+    function status(id, message) {
+        const node = $(id);
+        if (node) node.textContent = message;
+    }
+
+    function applyColor(color) {
+        document.querySelectorAll('#score,#speed,#tCash,#gCash,.cashv')
+            .forEach(node => node.style.color = color);
+    }
+
+    const savedColor = read(KEYS.color, '#ffffff');
+    $('#sm-color').value = savedColor;
+
+    $('#sm-color').addEventListener('input', event => {
+        write(KEYS.color, event.target.value);
+        applyColor(event.target.value);
+        status('#sm-appearance-status', 'HUD color updated.');
+    });
+
+    let scoreHidden = read(KEYS.hide, '0') === '1';
+
+    function applyScoreVisibility() {
+        const scoreHud = document.querySelector('#hScore');
+        if (scoreHud) scoreHud.style.display = scoreHidden ? 'none' : '';
+        $('#sm-hide').textContent = `Hide Score: ${scoreHidden ? 'ON' : 'OFF'}`;
+    }
+
+    $('#sm-hide').textContent = `Hide Score: ${scoreHidden ? 'ON' : 'OFF'}`;
+
+    $('#sm-hide').addEventListener('click', () => {
+        scoreHidden = !scoreHidden;
+        write(KEYS.hide, scoreHidden ? '1' : '0');
+        applyScoreVisibility();
+        status('#sm-appearance-status',
+            `Score visibility ${scoreHidden ? 'hidden' : 'restored'}.`);
+    });
+
+    const savedMps = Number(read(KEYS.speed, ''));
+
+    if (Number.isFinite(savedMps) && savedMps > 0) {
+        const shown = unit() === 'km/h'
+            ? savedMps * 3.6
+            : savedMps * 2.23694;
+
+        $('#sm-speed').value = String(Math.round(shown * 10) / 10);
+        status('#sm-speed-status',
+            `Saved preference: ${shown.toFixed(1)} ${unit()}. This does not change bike physics.`);
+    }
+
+    $('#sm-apply-speed').addEventListener('click', () => {
+        const raw = $('#sm-speed').value.trim();
+        const value = Number(raw);
+
+        if (!raw || !Number.isFinite(value) || value <= 0) {
+            status('#sm-speed-status', 'Enter a valid speed greater than 0.');
+            return;
+        }
+
+        const mps = unit() === 'km/h'
+            ? value / 3.6
+            : value / 2.23694;
+
+        write(KEYS.speed, mps);
+        status('#sm-speed-status',
+            `Saved ${value} ${unit()} as a preference. Actual bike speed is unchanged.`);
+        toast('Speed preference saved');
+    });
+
+    $('#sm-reset-speed').addEventListener('click', () => {
+        try {
+            localStorage.removeItem(KEYS.speed);
+        } catch {}
+
+        $('#sm-speed').value = '';
+        status('#sm-speed-status', 'Saved speed preference cleared.');
+        toast('Speed preference cleared');
+    });
+
+    // ---------------- MONEY CHANGER ----------------
+
+    function getDisplayedCash() {
+        const node = document.querySelector('#tCash');
+
+        if (!node) {
+            throw new Error('Could not find the game cash display (#tCash).');
+        }
+
+        const text = node.textContent.trim();
+        const cleaned = text.replace(/[^0-9.-]/g, '');
+
+        if (!cleaned || !Number.isFinite(Number(cleaned))) {
+            throw new Error('Could not read the displayed cash amount.');
+        }
+
+        const amount = Number(cleaned);
+
+        if (!Number.isSafeInteger(amount) || amount < 0) {
+            throw new Error('Displayed cash is not a supported whole number.');
+        }
+
+        return amount;
+    }
+
+    function replaceCashFields(value, currentCash, newCash, state) {
+        if (!value || typeof value !== 'object') return;
+
+        for (const key of Object.keys(value)) {
+            const child = value[key];
+
+            if (
+                /cash|money/i.test(key) &&
+                (typeof child === 'number' || typeof child === 'string') &&
+                child !== '' &&
+                Number(child) === currentCash
+            ) {
+                value[key] = typeof child === 'string'
+                    ? String(newCash)
+                    : newCash;
+
+                state.found = true;
+            } else if (child && typeof child === 'object') {
+                replaceCashFields(child, currentCash, newCash, state);
+            }
+        }
+    }
+
+    function setCash() {
+        const input = $('#sm-cash').value.trim();
+        const newCash = Number(input);
+
+        if (
+            !input ||
+            !Number.isSafeInteger(newCash) ||
+            newCash < 0
+        ) {
+            status('#sm-cash-status',
+                'Enter a valid whole-number cash amount.');
+            return;
+        }
+
+        let currentCash;
+
+        try {
+            currentCash = getDisplayedCash();
+        } catch (error) {
+            status('#sm-cash-status', error.message);
+            return;
+        }
+
+        if (!confirm(
+            `Change saved cash from ${currentCash.toLocaleString()} to ${newCash.toLocaleString()}?`
+        )) {
+            return;
+        }
+
+        const changedEntries = {};
+        let changedCount = 0;
+
+        try {
+            for (let i = 0; i < localStorage.length; i++) {
+                const key = localStorage.key(i);
+
+                if (!key || key === CASH_BACKUP_KEY) continue;
+
+                const raw = localStorage.getItem(key);
+                if (raw === null) continue;
+
+                let parsed;
+
+                try {
+                    parsed = JSON.parse(raw);
+                } catch {
+                    continue;
+                }
+
+                const state = { found: false };
+
+                replaceCashFields(parsed, currentCash, newCash, state);
+
+                if (state.found) {
+                    changedEntries[key] = raw;
+                    const updated = JSON.stringify(parsed);
+                    localStorage.setItem(key, updated);
+                    changedCount++;
+                }
+            }
+
+            if (changedCount === 0) {
+                status('#sm-cash-status',
+                    'No matching saved cash/money field was found. No save entries were changed.');
+                return;
+            }
+
+            // Save only the original values of entries that were changed.
+            localStorage.setItem(CASH_BACKUP_KEY, JSON.stringify({
+                version: 1,
+                entries: changedEntries
+            }));
+
+            status('#sm-cash-status',
+                `Updated ${changedCount} saved entr${changedCount === 1 ? 'y' : 'ies'}. Reloading...`);
+
+            toast('Cash values updated');
+            setTimeout(() => location.reload(), 500);
+
+        } catch (error) {
+            // Restore any entries already changed if the operation fails.
+            for (const [key, raw] of Object.entries(changedEntries)) {
+                try {
+                    localStorage.setItem(key, raw);
+                } catch {}
+            }
+
+            status('#sm-cash-status',
+                'Could not complete the change: ' + error.message);
+        }
+    }
+
+    function undoCash() {
+        let backup;
+
+        try {
+            const raw = localStorage.getItem(CASH_BACKUP_KEY);
+
+            if (!raw) {
+                status('#sm-cash-status', 'There is no cash change to undo.');
+                return;
+            }
+
+            backup = JSON.parse(raw);
+
+            if (
+                !backup ||
+                backup.version !== 1 ||
+                !backup.entries ||
+                typeof backup.entries !== 'object'
+            ) {
+                throw new Error('The undo backup is invalid.');
+            }
+
+            if (!confirm('Restore the saved values from before your last cash change?')) {
+                return;
+            }
+
+            for (const [key, originalValue] of Object.entries(backup.entries)) {
+                localStorage.setItem(key, originalValue);
+            }
+
+            localStorage.removeItem(CASH_BACKUP_KEY);
+
+            status('#sm-cash-status', 'Previous saved values restored. Reloading...');
+            toast('Cash change undone');
+
+            setTimeout(() => location.reload(), 500);
+
+        } catch (error) {
+            status('#sm-cash-status', 'Undo failed: ' + error.message);
+        }
+    }
+
+    $('#sm-set-cash').addEventListener('click', setCash);
+    $('#sm-undo-cash').addEventListener('click', undoCash);
+
+    // ---------------- TAB NAVIGATION ----------------
+
+    function selectTab(name) {
+        const validTabs = ['appearance', 'speed', 'money', 'settings', 'info'];
+
+        if (!validTabs.includes(name)) name = 'appearance';
+
+        panel.querySelectorAll('.sm-tab').forEach(button =>
+            button.classList.toggle('active', button.dataset.tab === name));
+
+        panel.querySelectorAll('.sm-page').forEach(page =>
+            page.classList.toggle('active', page.dataset.page === name));
+
+        write(KEYS.tab, name);
+    }
+
+    panel.querySelectorAll('.sm-tab').forEach(button =>
+        button.addEventListener('click', () => selectTab(button.dataset.tab)));
+
+    selectTab(read(KEYS.tab, 'appearance'));
+
+    function openMenu(force) {
+        const show = typeof force === 'boolean'
+            ? force
+            : panel.style.display === 'none';
+
+        panel.style.display = show ? 'block' : 'none';
+
+        if (show) applyAllVisible();
+    }
+
+    function applyAllVisible() {
+        applyColor(read(KEYS.color, '#ffffff'));
+        applyScoreVisibility();
+    }
+
+    toggle.addEventListener('click', () => openMenu());
+    $('#sm-close').addEventListener('click', () => openMenu(false));
+
+    // ---------------- DRAGGING ----------------
+
+    const dragHandle = $('#sm-drag');
+    let drag = null;
+
+    dragHandle.addEventListener('pointerdown', event => {
+        if (event.target.closest('button')) return;
+
+        const rect = panel.getBoundingClientRect();
+
+        drag = {
+            x: event.clientX,
+            y: event.clientY,
+            left: rect.left,
+            top: rect.top
+        };
+
+        dragHandle.setPointerCapture?.(event.pointerId);
+    });
+
+    dragHandle.addEventListener('pointermove', event => {
+        if (!drag) return;
+
+        const left = Math.max(
+            0,
+            Math.min(innerWidth - 100, drag.left + event.clientX - drag.x)
+        );
+
+        const top = Math.max(
+            0,
+            Math.min(innerHeight - 50, drag.top + event.clientY - drag.y)
+        );
+
+        panel.style.left = `${left}px`;
+        panel.style.top = `${top}px`;
+        panel.style.right = 'auto';
+        panel.style.bottom = 'auto';
+    });
+
+    const stopDrag = () => {
+        if (!drag) return;
+
+        drag = null;
+
+        write(KEYS.position, JSON.stringify({
+            left: parseFloat(panel.style.left),
+            top: parseFloat(panel.style.top)
+        }));
+    };
+
+    dragHandle.addEventListener('pointerup', stopDrag);
+    dragHandle.addEventListener('pointercancel', stopDrag);
+
+    function restorePosition() {
+        try {
+            const position = JSON.parse(read(KEYS.position, 'null'));
+
+            if (
+                position &&
+                Number.isFinite(position.left) &&
+                Number.isFinite(position.top)
+            ) {
+                panel.style.left =
+                    `${Math.max(0, Math.min(innerWidth - 100, position.left))}px`;
+
+                panel.style.top =
+                    `${Math.max(0, Math.min(innerHeight - 50, position.top))}px`;
+
+                panel.style.right = 'auto';
+                panel.style.bottom = 'auto';
+            }
+        } catch {}
+    }
+
+    restorePosition();
+
+    // ---------------- THEMES ----------------
+
+    let goldTheme = read(KEYS.theme, 'dark') === 'gold';
+
+    function applyTheme() {
+        panel.dataset.theme = goldTheme ? 'gold' : 'dark';
+        $('#sm-theme').textContent =
+            `Menu theme: ${goldTheme ? 'Gold' : 'Dark'} (switch)`;
+    }
+
+    applyTheme();
+
+    $('#sm-theme').addEventListener('click', () => {
+        goldTheme = !goldTheme;
+        write(KEYS.theme, goldTheme ? 'gold' : 'dark');
+        applyTheme();
+        toast('Menu theme updated');
+    });
+
+    $('#sm-reset-position').addEventListener('click', () => {
+        try {
+            localStorage.removeItem(KEYS.position);
+        } catch {}
+
+        panel.style.left = '';
+        panel.style.top = '';
+        panel.style.right = '22px';
+        panel.style.bottom = '75px';
+
+        toast('Menu position reset');
+    });
+
+    // ---------------- SETTINGS BACKUP ----------------
+
+    function exportSettings() {
+        const data = {};
+
+        for (const key of Object.values(KEYS)) {
+            try {
+                const value = localStorage.getItem(key);
+                if (value !== null) data[key] = value;
+            } catch {}
+        }
+
+        return JSON.stringify({
+            app: 'Steezy Menu',
+            version: '3.5',
+            settings: data
+        }, null, 2);
+    }
+
+    $('#sm-export').addEventListener('click', async () => {
+        try {
+            await navigator.clipboard.writeText(exportSettings());
+            status('#sm-settings-status', 'Settings copied to clipboard.');
+            toast('Settings exported');
+        } catch {
+            status('#sm-settings-status',
+                'Clipboard access was blocked by the browser.');
+        }
+    });
+
+    $('#sm-import').addEventListener('click', async () => {
+        try {
+            const backup = JSON.parse(await navigator.clipboard.readText());
+
+            if (
+                !backup ||
+                backup.app !== 'Steezy Menu' ||
+                !backup.settings
+            ) {
+                throw new Error('Invalid backup');
+            }
+
+            for (const key of Object.values(KEYS)) {
+                if (Object.prototype.hasOwnProperty.call(backup.settings, key)) {
+                    write(key, backup.settings[key]);
+                }
+            }
+
+            status('#sm-settings-status',
+                'Settings imported. Reload the page to apply all saved preferences.');
+
+            toast('Settings imported');
+
+        } catch {
+            status('#sm-settings-status',
+                'Could not import. Copy a valid Steezy Menu settings backup first.');
+        }
+    });
+
+    // ---------------- KEYBOARD SHORTCUT ----------------
+
+    window.addEventListener('keydown', event => {
+        if (event.altKey && event.key.toLowerCase() === 's') {
+            event.preventDefault();
+            openMenu();
+        }
+    }, true);
+
+    // No page-wide MutationObserver:
+    // HUD changes only run on menu open or user action.
+
+})();
